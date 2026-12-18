@@ -1,0 +1,10 @@
+{
+  "name": "interview-ai",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --dir interview-AI-main dev",
+    "build": "pnpm --dir interview-AI-main build",
+    "start": "pnpm --dir interview-AI-main start"
+  }
+}
