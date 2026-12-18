@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import {
   Activity, ArrowRight, ArrowUpRight, AudioLines, Award, BarChart3,
   Bell, BookOpen, BriefcaseBusiness, Check, CheckCircle2, ChevronDown,
@@ -14,6 +15,19 @@ import {
 type View = 'overview' | 'interviews' | 'progress' | 'resume' | 'questions' | 'admin'
 type Interview = { role: string; date: string; score: number; type: string; duration: string }
 type InterviewConfig = { role: string; level: string; type: string; duration: string; resumeName: string }
+type AuthUser = { id: string; name: string; email: string; role: 'CANDIDATE' | 'ADMIN'; plan: 'free' | 'pro' }
+
+function getDisplayName(user?: AuthUser | null) {
+  return user?.name?.trim() || 'User'
+}
+
+function getInitials(name?: string | null) {
+  const trimmed = name?.trim()
+  if (!trimmed) return 'U'
+  const parts = trimmed.split(/\s+/).filter(Boolean)
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
 
 const seedInterviews: Interview[] = [
   { role: 'Frontend Engineer', date: 'Nov 21, 2026', score: 86, type: 'Technical', duration: '24 min' },
@@ -44,16 +58,46 @@ const scoreHistory = [62, 67, 65, 72, 70, 78, 74, 82, 78, 86]
 function cx(...classes: (string | false | null | undefined)[]) { return classes.filter(Boolean).join(' ') }
 
 export default function InterviewApp() {
+  const router = useRouter()
   const [view, setView] = useState<View>('overview')
   const [showSetup, setShowSetup] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
   const [activeInterview, setActiveInterview] = useState(false)
   const [showReport, setShowReport] = useState(false)
   const [isAdmin, setIsAdmin] = useState(false)
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [interviews, setInterviews] = useState(seedInterviews)
   const [reportInterview, setReportInterview] = useState<Interview | null>(null)
   const [interviewConfig, setInterviewConfig] = useState<InterviewConfig>({ role: 'Frontend Engineer', level: 'Mid-level', type: 'Technical', duration: '20 min', resumeName: '' })
   const [mobileNav, setMobileNav] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/auth/me')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { user?: AuthUser | null } | null) => {
+        if (cancelled || !data?.user) return
+        setCurrentUser(data.user)
+        setIsAdmin(data.user.role === 'ADMIN')
+        router.replace(data.user.role === 'ADMIN' ? '/admin/dashboard' : '/candidate/dashboard')
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [router])
+
+  const handleAuthenticated = (user: AuthUser, redirectTo?: string) => {
+    setCurrentUser(user)
+    setIsAdmin(user.role === 'ADMIN')
+    setShowAuth(false)
+    router.push(redirectTo || (user.role === 'ADMIN' ? '/admin/dashboard' : '/candidate/dashboard'))
+    router.refresh()
+  }
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
+    setCurrentUser(null)
+    setIsAdmin(false)
+  }
 
   useEffect(() => {
     const stored = window.localStorage.getItem('interviewai-history')
@@ -82,13 +126,13 @@ export default function InterviewApp() {
 
   return (
     <div className="app-shell">
-      <Sidebar view={view} onNavigate={(id) => { setView(id); setShowReport(false); setMobileNav(false) }} mobileOpen={mobileNav} onMobileClose={() => setMobileNav(false)} isAdmin={isAdmin} onRoleToggle={() => setIsAdmin((value) => !value)} />
+      <Sidebar view={view} onNavigate={(id) => { setView(id); setShowReport(false); setMobileNav(false) }} mobileOpen={mobileNav} onMobileClose={() => setMobileNav(false)} isAdmin={isAdmin} user={currentUser} onRoleToggle={() => setIsAdmin((value) => !value)} />
       <div className="main-column">
-        <Topbar currentView={view} onMenu={() => setMobileNav(true)} onAuthClick={() => setShowAuth(true)} />
+        <Topbar currentView={view} user={currentUser} onMenu={() => setMobileNav(true)} onAuthClick={() => setShowAuth(true)} />
         <main className="page-content">
           {showReport ? <ReportView interview={reportInterview ?? interviews[0]} onBack={() => setShowReport(false)} /> : (
             <>
-              {view === 'overview' && <Dashboard interviews={interviews} onStart={startInterview} onNavigate={setView} onOpenReport={openReport} />}
+              {view === 'overview' && <Dashboard interviews={interviews} user={currentUser} onStart={startInterview} onNavigate={setView} onOpenReport={openReport} />}
               {view === 'interviews' && <InterviewsView interviews={interviews} onStart={startInterview} onViewReport={openReport} />}
               {view === 'progress' && <ProgressView interviews={interviews} />}
               {view === 'resume' && <ResumeView onStart={startInterview} />}
@@ -99,12 +143,12 @@ export default function InterviewApp() {
         </main>
       </div>
       {showSetup && <InterviewSetup onClose={() => setShowSetup(false)} onStart={beginSession} />}
-      {showAuth && <AuthDialog onClose={() => setShowAuth(false)} />}
+      {showAuth && <AuthDialog user={currentUser} onAuthenticated={handleAuthenticated} onLogout={handleLogout} onClose={() => setShowAuth(false)} />}
     </div>
   )
 }
 
-function Sidebar({ view, onNavigate, mobileOpen, onMobileClose, isAdmin, onRoleToggle }: { view: View; onNavigate: (id: View) => void; mobileOpen: boolean; onMobileClose: () => void; isAdmin: boolean; onRoleToggle: () => void }) {
+function Sidebar({ view, onNavigate, mobileOpen, onMobileClose, isAdmin, user, onRoleToggle }: { view: View; onNavigate: (id: View) => void; mobileOpen: boolean; onMobileClose: () => void; isAdmin: boolean; user: AuthUser | null; onRoleToggle: () => void }) {
   return <>
     <button className={cx('mobile-scrim', mobileOpen && 'is-visible')} aria-label="Close navigation" onClick={onMobileClose} />
     <aside className={cx('sidebar', mobileOpen && 'sidebar-open')}>
@@ -114,33 +158,271 @@ function Sidebar({ view, onNavigate, mobileOpen, onMobileClose, isAdmin, onRoleT
       <div className="nav-group nav-manage"><div className="nav-label">MANAGE</div>{navItems.filter((item) => item.group === 'manage').map(({ id, label, icon: Icon }) => <button key={id} className={cx('nav-item', view === id && 'active')} onClick={() => onNavigate(id)}><Icon size={18} strokeWidth={1.8} /><span>{label}</span><span className="admin-pill">NEW</span></button>)}</div>
       <div className="sidebar-spacer" />
       <div className="plan-card"><div className="plan-spark"><Sparkles size={16} /></div><div className="plan-title">Make every answer count</div><p>Unlock unlimited practice sessions and deeper insights.</p><button onClick={() => onNavigate('progress')}>Explore Pro <ArrowRight size={14} /></button><div className="plan-glow" /></div>
-      <button className="profile-button" onClick={onRoleToggle}><div className="profile-avatar">SC</div><div className="profile-copy"><strong>Sarah Chen</strong><span>{isAdmin ? 'Administrator' : 'Free plan'}</span></div><MoreHorizontal size={18} className="subtle-icon" /></button>
+      <button className="profile-button" onClick={onRoleToggle}><div className="profile-avatar">{getInitials(user?.name)}</div><div className="profile-copy"><strong>{getDisplayName(user)}</strong><span>{user?.role === 'ADMIN' || isAdmin ? 'Administrator' : user?.plan === 'pro' ? 'Pro plan' : 'Free plan'}</span></div><MoreHorizontal size={18} className="subtle-icon" /></button>
     </aside>
   </>
 }
 
-function Topbar({ onMenu, currentView, onAuthClick }: { onMenu: () => void; currentView: View; onAuthClick: () => void }) {
+function Topbar({ onMenu, currentView, user, onAuthClick }: { onMenu: () => void; currentView: View; user: AuthUser | null; onAuthClick: () => void }) {
   const [search, setSearch] = useState('')
   const [noticeOpen, setNoticeOpen] = useState(false)
-  return <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={onMenu}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{navItems.find((item) => item.id === currentView)?.label ?? 'Overview'}</strong></div><div className="topbar-actions"><label className="search-box"><Search size={16} /><input aria-label="Search" placeholder="Search anything..." value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></label><div className="notification-wrap"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} /><i /></button>{noticeOpen && <div className="notification-popover"><strong>You’re all caught up</strong><span>Your next practice session is waiting.</span><button onClick={() => setNoticeOpen(false)}>Dismiss</button></div>}</div><button className="topbar-avatar" aria-label="Open sign-in and registration" onClick={onAuthClick}>SC</button></div></header>
+  return <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={onMenu}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{navItems.find((item) => item.id === currentView)?.label ?? 'Overview'}</strong></div><div className="topbar-actions"><label className="search-box"><Search size={16} /><input aria-label="Search" placeholder="Search anything..." value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></label><div className="notification-wrap"><button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} /><i /></button>{noticeOpen && <div className="notification-popover"><strong>You’re all caught up</strong><span>Your next practice session is waiting.</span><button onClick={() => setNoticeOpen(false)}>Dismiss</button></div>}</div><button className="topbar-avatar" aria-label="Open sign-in and registration" onClick={onAuthClick}>{getInitials(user?.name)}</button></div></header>
 }
 
 function PageHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: React.ReactNode }) {
   return <div className="page-heading"><div>{eyebrow && <div className="eyebrow">{eyebrow}</div>}<h1>{title}</h1>{description && <p>{description}</p>}</div>{action && <div className="heading-action">{action}</div>}</div>
 }
 
-function AuthDialog({ onClose }: { onClose: () => void }) {
+function AuthDialog({ user, onAuthenticated, onLogout, onClose }: { user: AuthUser | null; onAuthenticated: (user: AuthUser, redirectTo?: string) => void; onLogout: () => Promise<void>; onClose: () => void }) {
+  const [selectedRole, setSelectedRole] = useState<'CANDIDATE' | 'ADMIN'>('CANDIDATE')
   const [mode, setMode] = useState<'signin' | 'signup'>('signin')
-  const [role, setRole] = useState<'Candidate' | 'Admin'>('Candidate')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [complete, setComplete] = useState(false)
-  const submit = (event: React.FormEvent<HTMLFormElement>) => { event.preventDefault(); setComplete(true) }
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="icon-button auth-close" onClick={onClose} aria-label="Close sign-in"><X size={18}/></button><div className="auth-brand"><span className="brand-mark"><AudioLines size={19}/></span><span>interview<span className="brand-accent">ai</span></span></div>{complete ? <div className="auth-complete"><div className="auth-complete-icon"><CheckCircle2 size={23}/></div><div className="eyebrow">DEMO ACCOUNT</div><h2 id="auth-title">You&apos;re all set.</h2><p>Your {role.toLowerCase()} workspace is ready to explore. No account details were sent or stored.</p><button className="button-primary" onClick={onClose}>Continue to workspace <ArrowRight size={15}/></button></div> : <><div className="auth-heading"><div className="eyebrow">A LITTLE PRACTICE GOES A LONG WAY</div><h2 id="auth-title">{mode === 'signin' ? 'Welcome back.' : 'Make room to grow.'}</h2><p>{mode === 'signin' ? 'Sign in to continue your practice.' : 'Create a space that’s yours.'}</p></div><div className="auth-mode-tabs"><button className={mode === 'signin' ? 'active' : ''} onClick={() => setMode('signin')}>Sign in</button><button className={mode === 'signup' ? 'active' : ''} onClick={() => setMode('signup')}>Create account</button></div><form className="auth-form" onSubmit={submit}>{mode === 'signup' && <label>Full name<input name="name" type="text" placeholder="Your name" required autoComplete="name"/></label>}<label>Email address<input name="email" type="email" placeholder="you@example.com" required autoComplete="email"/></label><label>Password<input name="password" type="password" placeholder="At least 8 characters" minLength={8} required autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}/></label><div className="auth-role-label">I&apos;m here as a</div><div className="auth-role-switch">{(['Candidate', 'Admin'] as const).map((item) => <button type="button" key={item} className={role === item ? 'active' : ''} onClick={() => setRole(item)}>{item === 'Candidate' ? <Target size={15}/> : <ShieldCheck size={15}/>} {item}</button>)}</div><button className="button-primary auth-submit" type="submit">{mode === 'signin' ? 'Sign in to your workspace' : 'Create my account'} <ArrowRight size={15}/></button></form><div className="auth-demo-note"><ShieldCheck size={14}/> Frontend demo only—no credentials are saved or sent.</div></>}</section></div>
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  const handleSelectRole = (nextRole: 'CANDIDATE' | 'ADMIN') => {
+    setSelectedRole(nextRole)
+    setError('')
+    setPassword('')
+    setConfirmPassword('')
+    setMode('signin')
+  }
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+
+    const trimmedName = name.trim()
+    const trimmedEmail = email.trim()
+    const isCandidateSignup = selectedRole === 'CANDIDATE' && mode === 'signup'
+
+    if (isCandidateSignup && !trimmedName) {
+      setError('Please enter your full name.')
+      return
+    }
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Please enter a valid email address.')
+      return
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.')
+      return
+    }
+    if (isCandidateSignup && confirmPassword !== password) {
+      setError('Passwords do not match.')
+      return
+    }
+
+    setSubmitting(true)
+
+    try {
+      const endpoint =
+        selectedRole === 'ADMIN'
+          ? '/api/auth/admin/login'
+          : mode === 'signup'
+            ? '/api/auth/signup'
+            : '/api/auth/candidate/login'
+
+      const payload = isCandidateSignup
+        ? { name: trimmedName, email: trimmedEmail, password, confirmPassword }
+        : { email: trimmedEmail, password }
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = (await response.json()) as { user?: AuthUser; redirectTo?: string; error?: string }
+
+      if (!response.ok || !data.user) {
+        setError(data.error || 'Authentication failed. Please try again.')
+        return
+      }
+
+      onAuthenticated(data.user, data.redirectTo)
+      setPassword('')
+      setConfirmPassword('')
+      setComplete(true)
+    } catch {
+      setError('Unable to reach the server. Please check your connection and try again.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+        <button className="icon-button auth-close" onClick={onClose} aria-label="Close sign-in"><X size={18}/></button>
+        <div className="auth-brand"><span className="brand-mark"><AudioLines size={19}/></span><span>interview<span className="brand-accent">ai</span></span></div>
+
+        {complete || user ? (
+          <div className="auth-complete">
+            <div className="auth-complete-icon"><CheckCircle2 size={23}/></div>
+            <div className="eyebrow">{user?.role === 'ADMIN' ? 'ADMIN ACCOUNT' : 'CANDIDATE ACCOUNT'}</div>
+            <h2 id="auth-title">Welcome, {getDisplayName(user)}.</h2>
+            <p>Signed in as {user?.email}. Your {user?.role === 'ADMIN' ? 'admin' : 'candidate'} workspace is ready.</p>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button className="button-primary" onClick={onClose}>Continue to workspace <ArrowRight size={15}/></button>
+              <button className="button-outline" type="button" onClick={async () => { await onLogout(); setComplete(false) }}>Sign out</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
+              <button
+                type="button"
+                onClick={() => handleSelectRole('ADMIN')}
+                aria-pressed={selectedRole === 'ADMIN'}
+                style={{
+                  textAlign: 'left',
+                  padding: '10px',
+                  borderRadius: '10px',
+                  border: selectedRole === 'ADMIN' ? '1.5px solid #7865ed' : '1px solid #e7e4ef',
+                  background: selectedRole === 'ADMIN' ? '#f5f3ff' : '#ffffff',
+                  cursor: 'pointer',
+                  display: 'grid',
+                  gap: '4px',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: selectedRole === 'ADMIN' ? '#5844c7' : '#353240' }}>
+                  <ShieldCheck size={15} /> ADMIN
+                </div>
+                <span style={{ fontSize: '10px', lineHeight: 1.35, color: '#6b6878' }}>
+                  Manage interviews, candidates, questions and assessments.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectRole('CANDIDATE')}
+                aria-pressed={selectedRole === 'CANDIDATE'}
+                style={{
+                  textAlign: 'left',
+                  padding: '10px',
+                  borderRadius: '10px',
+                  border: selectedRole === 'CANDIDATE' ? '1.5px solid #7865ed' : '1px solid #e7e4ef',
+                  background: selectedRole === 'CANDIDATE' ? '#f5f3ff' : '#ffffff',
+                  cursor: 'pointer',
+                  display: 'grid',
+                  gap: '4px',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: selectedRole === 'CANDIDATE' ? '#5844c7' : '#353240' }}>
+                  <Target size={15} /> CANDIDATE
+                </div>
+                <span style={{ fontSize: '10px', lineHeight: 1.35, color: '#6b6878' }}>
+                  Attend interviews, practise with AI and track your performance.
+                </span>
+              </button>
+            </div>
+
+            <div className="auth-heading">
+              <div className="eyebrow">
+                {selectedRole === 'ADMIN' ? 'ADMIN PORTAL ACCESS' : 'CANDIDATE WORKSPACE'}
+              </div>
+              <h2 id="auth-title">
+                {selectedRole === 'ADMIN'
+                  ? 'Admin Login'
+                  : mode === 'signin'
+                    ? 'Candidate Login'
+                    : 'Create Candidate Account'}
+              </h2>
+              <p>
+                {selectedRole === 'ADMIN'
+                  ? 'Sign in with your administrator credentials.'
+                  : mode === 'signin'
+                    ? 'Sign in to attend interviews and practice with AI.'
+                    : 'Register as a candidate to start practicing.'}
+              </p>
+            </div>
+
+            {selectedRole === 'CANDIDATE' && (
+              <div className="auth-mode-tabs">
+                <button
+                  type="button"
+                  className={mode === 'signin' ? 'active' : ''}
+                  onClick={() => {
+                    setMode('signin')
+                    setError('')
+                    setPassword('')
+                    setConfirmPassword('')
+                  }}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className={mode === 'signup' ? 'active' : ''}
+                  onClick={() => {
+                    setMode('signup')
+                    setError('')
+                    setPassword('')
+                    setConfirmPassword('')
+                  }}
+                >
+                  Create Account
+                </button>
+              </div>
+            )}
+
+            <form className="auth-form" onSubmit={submit}>
+              {selectedRole === 'CANDIDATE' && mode === 'signup' && (
+                <label>
+                  Full name
+                  <input name="name" type="text" placeholder="Your full name" value={name} onChange={(event) => setName(event.target.value)} required autoComplete="name"/>
+                </label>
+              )}
+              <label>
+                Email address
+                <input name="email" type="email" placeholder={selectedRole === 'ADMIN' ? 'admin@example.com' : 'you@example.com'} value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email"/>
+              </label>
+              <label>
+                Password
+                <input name="password" type="password" placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}/>
+              </label>
+              {selectedRole === 'CANDIDATE' && mode === 'signup' && (
+                <label>
+                  Confirm password
+                  <input name="confirmPassword" type="password" placeholder="Re-enter your password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={8} required autoComplete="new-password"/>
+                </label>
+              )}
+              {error && <div role="alert" style={{ color: '#c6384b', fontSize: '12px', marginTop: '2px' }}>{error}</div>}
+              <button className="button-primary auth-submit" type="submit" disabled={submitting}>
+                {submitting
+                  ? 'Please wait...'
+                  : selectedRole === 'ADMIN'
+                    ? 'Sign in as Admin'
+                    : mode === 'signin'
+                      ? 'Sign in as Candidate'
+                      : 'Create my account'}{' '}
+                <ArrowRight size={15}/>
+              </button>
+            </form>
+
+            <div className="auth-demo-note">
+              <ShieldCheck size={14}/>{' '}
+              {selectedRole === 'ADMIN'
+                ? 'Admin accounts are provisioned securely by the system.'
+                : 'Public accounts are registered with the Candidate role.'}
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  )
 }
 
-function Dashboard({ interviews, onStart, onNavigate, onOpenReport }: { interviews: Interview[]; onStart: () => void; onNavigate: (id: View) => void; onOpenReport: (interview: Interview) => void }) {
+function Dashboard({ interviews, user, onStart, onNavigate, onOpenReport }: { interviews: Interview[]; user: AuthUser | null; onStart: () => void; onNavigate: (id: View) => void; onOpenReport: (interview: Interview) => void }) {
   const latest = interviews[0]
   return <>
-    <PageHeading eyebrow="SUNDAY, NOVEMBER 22, 2026" title="Good morning, Sarah" description="A little practice today can make a big difference tomorrow." action={<button className="button-primary" onClick={onStart}><Plus size={17} /> Start an interview</button>} />
+    <PageHeading eyebrow="SUNDAY, NOVEMBER 22, 2026" title={`Good morning, ${getDisplayName(user)}`} description="A little practice today can make a big difference tomorrow." action={<button className="button-primary" onClick={onStart}><Plus size={17} /> Start an interview</button>} />
     <section className="welcome-banner"><div className="welcome-copy"><div className="banner-kicker"><span className="live-dot" /> YOUR NEXT OPPORTUNITY STARTS HERE</div><h2>Show up as your<br /><span>most confident self.</span></h2><p>Practice with a thoughtful AI interviewer, get clear feedback, and make your next conversation your best one yet.</p><button className="banner-button" onClick={onStart}><Play size={15} fill="currentColor" /> Start practicing <ArrowRight size={16} /></button><div className="banner-proof"><div className="proof-avatars"><span>JM</span><span>AL</span><span>RK</span><b>+</b></div><span><strong>12k+</strong> candidates practiced this week</span></div></div><div className="banner-visual" aria-hidden="true"><div className="orbit orbit-outer"/><div className="orbit orbit-inner"/><div className="visual-core"><AudioLines size={42} /></div><div className="orbit-tag tag-top"><span className="tag-dot teal" /> Thoughtful feedback</div><div className="orbit-tag tag-right"><span className="tag-dot purple" /> Realistic questions</div><div className="orbit-tag tag-bottom"><span className="tag-dot gold" /> At your own pace</div><div className="visual-star star-one"><Sparkles size={17}/></div><div className="visual-star star-two"><Star size={13}/></div></div><div className="banner-decor" /></section>
     <div className="section-heading"><div><h2>Your momentum</h2><p>Small steps add up. Here’s how you’re doing.</p></div><button className="text-link" onClick={() => onNavigate('progress')}>Full analytics <ArrowRight size={15} /></button></div>
     <div className="stats-grid"><StatCard label="Practice sessions" value={String(Math.max(interviews.length, 8)).padStart(2, '0')} delta="3 this month" icon={Activity} accent="lavender" /><StatCard label="Average score" value="79<span class='stat-unit'>/100</span>" delta="↑ 8 pts this month" icon={Target} accent="mint" /><StatCard label="Practice time" value="4.8<span class='stat-unit'>h</span>" delta="↑ 1.2h this month" icon={Clock3} accent="peach" /><StatCard label="Strongest area" value="Clarity" delta="Your answers stand out" icon={Award} accent="blue" /></div>
@@ -185,7 +467,7 @@ function ResumeView({ onStart }: { onStart: () => void }) {
   const [fileName, setFileName] = useState('')
   const [uploaded, setUploaded] = useState(false)
   const [tab, setTab] = useState('Overview')
-  return <><PageHeading eyebrow="MAKE YOUR STORY WORK FOR YOU" title="Resume studio" description="Turn your experience into thoughtful, personalized practice." /><div className="resume-layout"><section className="surface resume-main"><div className="resume-tabs">{['Overview', 'Extracted skills', 'Question preview'].map((item) => <button className={tab === item ? 'active' : ''} key={item} onClick={() => setTab(item)}>{item}</button>)}</div>{!uploaded ? <div className="upload-zone"><div className="upload-icon"><Upload size={22}/></div><h2>Start with your resume</h2><p>We’ll use it to create interview questions rooted in your real experience.</p><label className="button-primary upload-button"><Upload size={16}/> Choose a file<input type="file" accept=".pdf,.doc,.docx" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setFileName(file.name); setUploaded(true) } }}/></label><span className="upload-note">PDF or DOCX · up to 10 MB</span><div className="privacy-note"><ShieldCheck size={15}/> Your resume stays on this device in this demo.</div></div> : <div className="resume-ready"><div className="resume-file"><div className="file-icon"><FileText size={21}/></div><div><strong>{fileName || 'Sarah_Chen_Resume.pdf'}</strong><span>Uploaded just now · Ready to personalize</span></div><button className="icon-button" onClick={() => setUploaded(false)} aria-label="Remove resume"><X size={17}/></button></div>{tab === 'Question preview' ? <div className="personalized-questions"><div className="eyebrow">PERSONALIZED FOR YOUR EXPERIENCE</div>{['Tell me about the checkout optimization project on your resume. What trade-offs did you consider?', 'You mention mentoring two engineers. How did you adapt your approach to each person?', 'Your portfolio shows a design system migration. How did you measure its impact?'].map((question, index) => <div className="preview-question" key={question}><span>0{index + 1}</span><p>{question}</p><ArrowRight size={15}/></div>)}</div> : <><div className="resume-summary"><div className="eyebrow">WE FOUND YOUR STORY</div><h3>Experience that makes you, you.</h3><p>Frontend engineer with 5 years of experience building accessible, high-performance web experiences.</p><div className="resume-meta"><span><BriefcaseBusiness size={15}/> 3 roles</span><span><Target size={15}/> 6 core skills</span><span><FileText size={15}/> 2 featured projects</span></div></div><div className="skill-chip-list"><span>React</span><span>TypeScript</span><span>Design systems</span><span>Accessibility</span><span>Performance</span><span>Mentorship</span></div></>}</div>}<div className="resume-footer"><button className="button-primary" onClick={onStart}><Sparkles size={16}/> Practice with your resume <ArrowRight size={15}/></button><span>Questions will be tailored to your experience</span></div></section><aside className="surface resume-side"><div className="side-illustration"><div className="resume-document"><div/><div/><div/><div className="doc-accent"/></div><div className="side-spark"><Sparkles size={16}/></div></div><div className="eyebrow">A MORE PERSONAL PRACTICE</div><h3>Your experience is your edge.</h3><p>Resume-based sessions help you tell the stories behind your achievements—with the context interviewers actually care about.</p><div className="resume-benefit"><Check size={15}/> Questions grounded in your real work</div><div className="resume-benefit"><Check size={15}/> Practice your most meaningful stories</div><div className="resume-benefit"><Check size={15}/> No resume? No problem—start anytime</div></aside></div></>
+  return <><PageHeading eyebrow="MAKE YOUR STORY WORK FOR YOU" title="Resume studio" description="Turn your experience into thoughtful, personalized practice." /><div className="resume-layout"><section className="surface resume-main"><div className="resume-tabs">{['Overview', 'Extracted skills', 'Question preview'].map((item) => <button className={tab === item ? 'active' : ''} key={item} onClick={() => setTab(item)}>{item}</button>)}</div>{!uploaded ? <div className="upload-zone"><div className="upload-icon"><Upload size={22}/></div><h2>Start with your resume</h2><p>We’ll use it to create interview questions rooted in your real experience.</p><label className="button-primary upload-button"><Upload size={16}/> Choose a file<input type="file" accept=".pdf,.doc,.docx" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setFileName(file.name); setUploaded(true) } }}/></label><span className="upload-note">PDF or DOCX · up to 10 MB</span><div className="privacy-note"><ShieldCheck size={15}/> Your resume stays on this device in this demo.</div></div> : <div className="resume-ready"><div className="resume-file"><div className="file-icon"><FileText size={21}/></div><div><strong>{fileName || 'Resume.pdf'}</strong><span>Uploaded just now · Ready to personalize</span></div><button className="icon-button" onClick={() => setUploaded(false)} aria-label="Remove resume"><X size={17}/></button></div>{tab === 'Question preview' ? <div className="personalized-questions"><div className="eyebrow">PERSONALIZED FOR YOUR EXPERIENCE</div>{['Tell me about the checkout optimization project on your resume. What trade-offs did you consider?', 'You mention mentoring two engineers. How did you adapt your approach to each person?', 'Your portfolio shows a design system migration. How did you measure its impact?'].map((question, index) => <div className="preview-question" key={question}><span>0{index + 1}</span><p>{question}</p><ArrowRight size={15}/></div>)}</div> : <><div className="resume-summary"><div className="eyebrow">WE FOUND YOUR STORY</div><h3>Experience that makes you, you.</h3><p>Frontend engineer with 5 years of experience building accessible, high-performance web experiences.</p><div className="resume-meta"><span><BriefcaseBusiness size={15}/> 3 roles</span><span><Target size={15}/> 6 core skills</span><span><FileText size={15}/> 2 featured projects</span></div></div><div className="skill-chip-list"><span>React</span><span>TypeScript</span><span>Design systems</span><span>Accessibility</span><span>Performance</span><span>Mentorship</span></div></>}</div>}<div className="resume-footer"><button className="button-primary" onClick={onStart}><Sparkles size={16}/> Practice with your resume <ArrowRight size={15}/></button><span>Questions will be tailored to your experience</span></div></section><aside className="surface resume-side"><div className="side-illustration"><div className="resume-document"><div/><div/><div/><div className="doc-accent"/></div><div className="side-spark"><Sparkles size={16}/></div></div><div className="eyebrow">A MORE PERSONAL PRACTICE</div><h3>Your experience is your edge.</h3><p>Resume-based sessions help you tell the stories behind your achievements—with the context interviewers actually care about.</p><div className="resume-benefit"><Check size={15}/> Questions grounded in your real work</div><div className="resume-benefit"><Check size={15}/> Practice your most meaningful stories</div><div className="resume-benefit"><Check size={15}/> No resume? No problem—start anytime</div></aside></div></>
 }
 
 function QuestionBank({ onStart }: { onStart: () => void }) {
@@ -207,7 +489,7 @@ function QuestionBank({ onStart }: { onStart: () => void }) {
 function AdminView() {
   const [tab, setTab] = useState('Overview')
   const [notice, setNotice] = useState('')
-  const users = [{ initials: 'SC', name: 'Sarah Chen', email: 'sarah.chen@email.com', role: 'Candidate', sessions: '08', status: 'Active' }, { initials: 'JM', name: 'Jordan Miller', email: 'jordan.m@email.com', role: 'Candidate', sessions: '12', status: 'Active' }, { initials: 'AL', name: 'Avery Lee', email: 'avery.lee@email.com', role: 'Interviewer', sessions: '24', status: 'Active' }, { initials: 'RK', name: 'Riley Kim', email: 'riley.k@email.com', role: 'Candidate', sessions: '03', status: 'Invited' }]
+  const users = [{ initials: 'AR', name: 'Alex Rivera', email: 'alex.rivera@email.com', role: 'Candidate', sessions: '08', status: 'Active' }, { initials: 'JM', name: 'Jordan Miller', email: 'jordan.m@email.com', role: 'Candidate', sessions: '12', status: 'Active' }, { initials: 'AL', name: 'Avery Lee', email: 'avery.lee@email.com', role: 'Interviewer', sessions: '24', status: 'Active' }, { initials: 'RK', name: 'Riley Kim', email: 'riley.k@email.com', role: 'Candidate', sessions: '03', status: 'Invited' }]
   return <><PageHeading eyebrow="PLATFORM MANAGEMENT" title="Admin console" description="A clear view of your interview program at a glance." action={<button className="button-primary" onClick={() => setNotice('Invite link copied to clipboard.')}><Plus size={16}/> Invite a user</button>} />{notice && <div className="admin-notice"><CheckCircle2 size={16}/>{notice}<button onClick={() => setNotice('')} aria-label="Dismiss"><X size={15}/></button></div>}<div className="admin-tabs">{['Overview', 'Users', 'Question sets', 'Templates'].map((item) => <button className={tab === item ? 'active' : ''} key={item} onClick={() => setTab(item)}>{item}</button>)}</div>{tab === 'Overview' ? <><div className="stats-grid progress-stats"><StatCard label="Total candidates" value="1,284" delta="↑ 12% this month" icon={Users} accent="lavender"/><StatCard label="Interviews completed" value="3,862" delta="↑ 18% this month" icon={Video} accent="mint"/><StatCard label="Average score" value="76<span class='stat-unit'>/100</span>" delta="Across all candidates" icon={Target} accent="peach"/><StatCard label="Completion rate" value="84<span class='stat-unit'>%</span>" delta="↑ 4% this month" icon={CheckCircle2} accent="blue"/></div><section className="surface admin-activity"><div className="card-heading"><div><h3>Platform activity</h3><p>Interview sessions completed this month</p></div><button className="select-ghost">This month <ChevronDown size={14}/></button></div><div className="admin-chart"><div className="admin-y"><span>500</span><span>400</span><span>300</span><span>200</span><span>100</span></div><div className="bar-chart">{[38,48,42,63,55,72,59,76,68,88,78,95].map((value, index) => <div key={index} className="bar-group"><i style={{ height: `${value}%` }}/><span>{['W1','','W3','','W5','','W7','','W9','','W11',''][index]}</span></div>)}</div></div></section></> : tab === 'Users' ? <div className="surface admin-users"><div className="table-scroll"><table className="interview-table"><thead><tr><th>USER</th><th>ROLE</th><th>SESSIONS</th><th>STATUS</th><th></th></tr></thead><tbody>{users.map((user) => <tr key={user.email}><td><div className="role-cell"><span className="user-initials">{user.initials}</span><span><strong>{user.name}</strong><small>{user.email}</small></span></div></td><td>{user.role}</td><td>{user.sessions}</td><td><span className={`status-pill ${user.status.toLowerCase()}`}><i/>{user.status}</span></td><td><button className="row-action" aria-label={`More options for ${user.name}`} onClick={() => setNotice(`User options opened for ${user.name}.`)}><MoreHorizontal size={17}/></button></td></tr>)}</tbody></table></div></div> : <div className="surface admin-manage"><div className="manage-head"><div className="manage-icon"><BookOpen size={19}/></div><div><h3>{tab === 'Question sets' ? 'Question sets' : 'Interview templates'}</h3><p>{tab === 'Question sets' ? 'Curate the prompts your team practices with.' : 'Build consistent interview experiences for every role.'}</p></div><button className="button-primary small-button" onClick={() => setNotice(`${tab === 'Question sets' ? 'Question set' : 'Template'} created.`)}><Plus size={15}/> Create new</button></div>{(tab === 'Question sets' ? ['Frontend engineering · 24 questions', 'Product & strategy · 18 questions', 'Leadership principles · 12 questions'] : ['Software engineer · 30 minutes', 'Product manager · 25 minutes', 'Culture & values · 20 minutes']).map((item, index) => <div className="manage-row" key={item}><div className="manage-row-index">0{index + 1}</div><strong>{item.split(' · ')[0]}</strong><span>{item.split(' · ')[1]}</span><button className="row-action" aria-label={`Edit ${item}`} onClick={() => setNotice(`Editing ${item.split(' · ')[0]}.`)}><ArrowRight size={16}/></button></div>)}</div>}</>
 }
 

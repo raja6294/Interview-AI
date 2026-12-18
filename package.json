@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm --dir interview-AI-main dev",
     "build": "pnpm --dir interview-AI-main build",
-    "start": "pnpm --dir interview-AI-main start"
+    "start": "pnpm --dir interview-AI-main start",
+    "seed:admin": "pnpm --dir interview-AI-main run seed:admin --"
   }
 }
